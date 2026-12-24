@@ -9,6 +9,7 @@ use crate::config::Thresholds;
 use crate::diag::{Category, Diag, Severity};
 use crate::parse::{is_aft, is_bef, norm_name, year_of, Line, Version};
 use crate::rules::consistency::norm_given;
+use crate::rules::dates::date_ordinal;
 use crate::rules::graph::Graph;
 
 /// Per-individual and per-family facts collected during the pass.
@@ -21,6 +22,11 @@ pub(crate) struct People {
     pub(crate) fam_marr: HashMap<String, Option<i64>>,
     /// Raw DATE text per individual birth (for the W704 day ordinal).
     pub(crate) indi_birth_raw: HashMap<String, String>,
+    /// Raw DATE text per individual death (day precision for W313/W314).
+    pub(crate) indi_death_raw: HashMap<String, String>,
+    /// Raw DATE text of the first dated BAPM/CHR. Parish registers often give
+    /// only the baptism, so W313/W314 read it when the birth has no date.
+    pub(crate) indi_bapt_raw: HashMap<String, String>,
     /// `1 MARR` line per family (for W304 and as fallback for W311).
     pub(crate) fam_marr_line: HashMap<String, usize>,
     /// Every MARR instance per family: (year, `1 MARR` line, raw DATE text).
@@ -71,6 +77,7 @@ pub(crate) fn record_event_year(st: &mut People, l: &Line, xref: &str, kind: &st
             }
             "DEAT" => {
                 st.indi_death.insert(xref.to_string(), Some(y));
+                st.indi_death_raw.insert(xref.to_string(), l.value.clone());
                 st.death_is_aft.insert(xref.to_string(), is_aft(&l.value));
             }
             _ => {
@@ -123,8 +130,18 @@ pub(crate) fn record_sub_date(
             if kind == "INDI" {
                 if let Some(y) = year_of(&l.value) {
                     st.indi_death.insert(xref.clone(), Some(y));
+                    st.indi_death_raw.insert(xref.clone(), l.value.clone());
                     st.death_is_aft.insert(xref, is_aft(&l.value));
                 }
+            }
+        }
+    }
+    if matches!(parent_tag, "BAPM" | "CHR") && l.tag == "DATE" && year_of(&l.value).is_some() {
+        if let Some((xref, kind)) = cur {
+            if kind == "INDI" {
+                st.indi_bapt_raw
+                    .entry(xref.clone())
+                    .or_insert_with(|| l.value.clone());
             }
         }
     }
@@ -542,62 +559,257 @@ fn known_sex(st: &People, xref: &str) -> Option<char> {
     matches!(v.as_str(), "M" | "F").then(|| v.chars().next().unwrap())
 }
 
-/// End of run: W313 siblings of one family sharing a first name that may be
-/// one person entered twice. W302 misses them when the surname is spelled
-/// differently or one record has no birth, because it groups by full name.
-/// Skips pairs of known, different sex and pairs born further apart than the
-/// duplicate window. A pair W302 already reports (same full name, both
-/// births in the window) is left to it.
+/// The birth DATE text, or the baptism's when the birth has none.
+fn birth_text<'a>(st: &'a People, xref: &str) -> Option<&'a str> {
+    st.indi_birth_raw
+        .get(xref)
+        .or_else(|| st.indi_bapt_raw.get(xref))
+        .map(String::as_str)
+}
+
+fn birth_year(st: &People, xref: &str) -> Option<i64> {
+    birth_text(st, xref)
+        .and_then(year_of)
+        .filter(|y| *y < 10000)
+}
+
+/// Did `x` die before `other` was born? Day precision when both dates have
+/// it, otherwise only a strictly earlier year counts.
+fn died_before_birth_of(st: &People, x: &str, other: &str) -> bool {
+    let (Some(d), Some(b)) = (st.indi_death_raw.get(x), birth_text(st, other)) else {
+        return false;
+    };
+    if is_aft(d) || is_bef(b) {
+        return false;
+    }
+    match (date_ordinal(d), date_ordinal(b)) {
+        (Some(d), Some(b)) => d < b,
+        _ => matches!((year_of(d), year_of(b)), (Some(d), Some(b)) if d < b),
+    }
+}
+
+/// Lowercase given-name words without Latin diacritics, so that "Ramón" and
+/// "Ramon" compare equal.
+fn given_words(name: &str) -> Vec<String> {
+    let folded: String = norm_given(name)
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect();
+    folded.split_whitespace().map(str::to_string).collect()
+}
+
+/// Two spellings or genders of one name: a stem of at least four letters and
+/// at most two letters of ending on either side (Vicent, Vicente,
+/// Vicenta). Loose on purpose, so only used for births on the same day.
+fn same_stem(a: &str, b: &str) -> bool {
+    let stem = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    a == b || (stem >= 4 && a.chars().count() <= stem + 2 && b.chars().count() <= stem + 2)
+}
+
+/// Children of one family with a usable given name, sorted by xref.
+fn named_children<'a>(st: &People, graph: &'a Graph, fam: &str) -> Vec<(&'a String, Vec<String>)> {
+    let mut kids: Vec<(&String, Vec<String>)> = graph.fam_chil[fam]
+        .iter()
+        .filter_map(|(c, _)| Some((c, given_words(st.indi_name.get(c)?))))
+        .filter(|(_, g)| !g.is_empty())
+        .collect();
+    kids.sort();
+    kids
+}
+
+fn different_known_sex(st: &People, a: &str, b: &str) -> bool {
+    matches!((known_sex(st, a), known_sex(st, b)), (Some(x), Some(y)) if x != y)
+}
+
+/// Can two siblings whose given names are not equal still be one person?
+///
+/// - Born (or baptized) on the same exact day, first names of one stem. Sex
+///   is ignored: a misread "Vicenta" for "Vicente" gets the wrong SEX too.
+/// - One given name contains the other ("Blai", "Blai Marc") and the dates
+///   cannot tell them apart.
+/// - Same first name, different second names, and only one of them dated.
+///   With neither dated, "Maria Rosa" and "Maria Teresa" are just sisters.
+fn similar_names_may_match(st: &People, a: &str, ga: &[String], b: &str, gb: &[String]) -> bool {
+    let day = |x: &str| birth_text(st, x).and_then(date_ordinal);
+    let days = (day(a), day(b));
+    if let (Some(x), Some(y)) = days {
+        return x == y && same_stem(&ga[0], &gb[0]);
+    }
+    if ga[0] != gb[0]
+        || different_known_sex(st, a, b)
+        || died_before_birth_of(st, a, b)
+        || died_before_birth_of(st, b, a)
+    {
+        return false;
+    }
+    let nested = ga.iter().all(|w| gb.contains(w)) || gb.iter().all(|w| ga.contains(w));
+    nested || birth_year(st, a).is_some() != birth_year(st, b).is_some()
+}
+
+/// End of run: W313 siblings of one family who may be one person entered
+/// twice. W302 misses them when the names are written differently or one
+/// record has no birth, because it groups by full name. Skips pairs born
+/// further apart than the duplicate window, and pairs W302 already reports
+/// (same full name, both births in the window).
 pub(crate) fn finish_sibling_duplicates(
     diags: &mut Vec<Diag>,
     st: &People,
     graph: &Graph,
     thr: &Thresholds,
 ) {
-    let year = |x: &str| match st.indi_birth.get(x) {
-        Some(Some(y)) if *y < 10000 => Some(*y),
-        _ => None,
-    };
     let mut fams: Vec<&String> = graph.fam_chil.keys().collect();
     fams.sort();
     for fam in fams {
-        let mut kids: Vec<(&String, String)> = Vec::new();
-        for (c, _) in &graph.fam_chil[fam] {
-            let g = st
-                .indi_name
-                .get(c)
-                .map(|n| norm_given(n))
-                .unwrap_or_default();
-            if !g.is_empty() {
-                kids.push((c, g));
-            }
-        }
-        kids.sort();
-        for (i, (a, g)) in kids.iter().enumerate() {
+        let kids = named_children(st, graph, fam);
+        for (i, (a, ga)) in kids.iter().enumerate() {
             for (b, gb) in &kids[i + 1..] {
-                if g != gb || a == b {
+                if a == b {
                     continue;
                 }
-                if matches!((known_sex(st, a), known_sex(st, b)), (Some(x), Some(y)) if x != y) {
-                    continue;
-                }
-                if let (Some(x), Some(y)) = (year(a), year(b)) {
-                    if (x - y).abs() > thr.duplicate_window
-                        || norm_name(&st.indi_name[*a]) == norm_name(&st.indi_name[*b])
-                    {
+                if let (Some(x), Some(y)) = (birth_year(st, a), birth_year(st, b)) {
+                    if (x - y).abs() > thr.duplicate_window {
                         continue;
                     }
                 }
+                let msg = if ga == gb {
+                    let w302 = st.indi_birth.get(*a).copied().flatten().is_some()
+                        && st.indi_birth.get(*b).copied().flatten().is_some()
+                        && norm_name(&st.indi_name[*a]) == norm_name(&st.indi_name[*b]);
+                    if w302 || different_known_sex(st, a, b) {
+                        continue;
+                    }
+                    format!(
+                        "{}: {} and {} share first name '{}' and may be one person",
+                        fam,
+                        a,
+                        b,
+                        norm_given(&st.indi_name[*a])
+                    )
+                } else if similar_names_may_match(st, a, ga, b, gb) {
+                    format!(
+                        "{}: {} '{}' and {} '{}' may be one person",
+                        fam,
+                        a,
+                        norm_given(&st.indi_name[*a]),
+                        b,
+                        norm_given(&st.indi_name[*b])
+                    )
+                } else {
+                    continue;
+                };
                 diags.push(Diag::new(
                     "W313",
                     Category::Suspicious,
                     Severity::Warning,
                     record_line(graph, b),
-                    format!(
-                        "{}: {} and {} share first name '{}' and may be one person",
-                        fam, a, b, g
-                    ),
+                    msg,
                 ));
+            }
+        }
+    }
+}
+
+/// What shows that `elder` was still alive when `younger` was born, if
+/// anything does: a later death, marriage or child, or an undated union of
+/// someone who was still too young to marry at that point.
+fn outlived_birth_of(
+    st: &People,
+    graph: &Graph,
+    thr: &Thresholds,
+    elder: &str,
+    younger: &str,
+) -> Option<String> {
+    let born = birth_year(st, younger)?;
+    let elder_born = birth_year(st, elder)?;
+    if let Some(raw) = st.indi_death_raw.get(elder).filter(|raw| !is_bef(raw)) {
+        if let Some(y) = year_of(raw).filter(|y| *y > born && *y < 10000) {
+            return Some(format!("died {}", y));
+        }
+    }
+    for (fam, _) in graph.indi_fams.get(elder).into_iter().flatten() {
+        let marriages = st.fam_marrs.get(fam).map(Vec::as_slice).unwrap_or(&[]);
+        for (y, _, raw) in marriages {
+            if *y > born && *y < 10000 && !is_bef(raw) {
+                return Some(format!("married {}", y));
+            }
+        }
+        for (child, _) in graph.fam_chil.get(fam).into_iter().flatten() {
+            // One year of slack: a father can die before the birth.
+            let raw = birth_text(st, child).filter(|raw| !is_bef(raw));
+            if let Some(y) = raw
+                .and_then(year_of)
+                .filter(|y| *y > born + 1 && *y < 10000)
+            {
+                return Some(format!("had a child in {}", y));
+            }
+        }
+        if marriages.is_empty() && elder_born + thr.min_marriage_age > born {
+            return Some("has a spouse or children".to_string());
+        }
+    }
+    None
+}
+
+/// End of run: W314 a child given the name of an elder sibling who was still
+/// alive. A name was normally reused only after the first holder died, so
+/// either the elder record mixes two siblings (the one who died and the one
+/// who grew up) or a date is wrong. Pairs inside the duplicate window belong
+/// to W302/W313.
+pub(crate) fn finish_living_namesakes(
+    diags: &mut Vec<Diag>,
+    st: &People,
+    graph: &Graph,
+    thr: &Thresholds,
+) {
+    let mut fams: Vec<&String> = graph.fam_chil.keys().collect();
+    fams.sort();
+    for fam in fams {
+        let kids = named_children(st, graph, fam);
+        for (i, (a, ga)) in kids.iter().enumerate() {
+            for (b, gb) in &kids[i + 1..] {
+                if ga != gb || a == b || different_known_sex(st, a, b) {
+                    continue;
+                }
+                let (Some(x), Some(y)) = (birth_year(st, a), birth_year(st, b)) else {
+                    continue;
+                };
+                if (x - y).abs() <= thr.duplicate_window {
+                    continue;
+                }
+                let (elder, younger) = if x < y { (*a, *b) } else { (*b, *a) };
+                // An open-ended birth can put the pair in the other order.
+                if birth_text(st, elder).is_some_and(is_aft)
+                    || birth_text(st, younger).is_some_and(is_bef)
+                {
+                    continue;
+                }
+                if let Some(proof) = outlived_birth_of(st, graph, thr, elder, younger) {
+                    diags.push(Diag::new(
+                        "W314",
+                        Category::Suspicious,
+                        Severity::Warning,
+                        record_line(graph, elder),
+                        format!(
+                            "{}: {} (b. {}, {}) was alive when namesake {} was born ({})",
+                            fam,
+                            elder,
+                            x.min(y),
+                            proof,
+                            younger,
+                            x.max(y)
+                        ),
+                    ));
+                }
             }
         }
     }
