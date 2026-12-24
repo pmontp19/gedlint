@@ -3128,3 +3128,261 @@ fn w313_stays_silent_when_the_pair_is_not_a_candidate() {
     let names = siblings("1 NAME Joan /Reig/\n", "1 NAME Pere /Reig/\n");
     assert!(!has(&names, "W313"));
 }
+
+/// Diagnostics of `code` for two siblings under [`siblings`].
+fn sibling_msgs(a: &str, b: &str, code: &str) -> Vec<String> {
+    let r = lint_str(&siblings(a, b));
+    r.diags
+        .into_iter()
+        .filter(|d| d.code == code)
+        .map(|d| d.msg)
+        .collect()
+}
+
+#[test]
+fn w313_same_day_with_a_variant_of_the_first_name() {
+    let born = "1 BIRT\n2 DATE 14 MAY 1700\n";
+    // A longer given name on one side.
+    assert_eq!(
+        sibling_msgs(
+            &format!("1 NAME Pau /Vidal/\n{born}"),
+            &format!("1 NAME Pau Oleguer /Vidal Roca/\n{born}"),
+            "W313"
+        ),
+        ["@F1@: @I1@ 'pau' and @I2@ 'pau oleguer' may be one person"]
+    );
+    // Misread gender: the SEX values differ because the name was misread.
+    let misread = |a: &str, b: &str, date: &str| {
+        sibling_msgs(
+            &format!("1 NAME {a} /Vidal/\n1 SEX F\n{born}"),
+            &format!("1 NAME {b} /Vidal/\n1 SEX M\n1 BIRT\n2 DATE {date}\n"),
+            "W313",
+        )
+        .len()
+    };
+    assert_eq!(misread("Vicenta", "Vicente Lluc", "14 MAY 1700"), 1);
+    // One day apart, or another first name (twins): two people.
+    assert_eq!(misread("Vicenta", "Vicente Lluc", "15 MAY 1700"), 0);
+    assert_eq!(misread("Rosa", "Pau", "14 MAY 1700"), 0);
+    // Three shared letters, or a long tail after the stem, is another name.
+    assert_eq!(misread("Mara", "Marc", "14 MAY 1700"), 0);
+    assert_eq!(misread("Mari", "Mariano", "14 MAY 1700"), 0);
+    assert_eq!(misread("Mariano", "Mari", "14 MAY 1700"), 0);
+}
+
+#[test]
+fn w313_nested_given_names() {
+    let n = |a: &str, b: &str| sibling_msgs(a, b, "W313").len();
+    // The dates do not tell them apart: both missing, or year only.
+    assert_eq!(n("1 NAME Pau /A/\n", "1 NAME Pau Oleguer /A/\n"), 1);
+    assert_eq!(n("1 NAME Pau Oleguer /A/\n", "1 NAME Pau /A/\n"), 1);
+    let year = "1 NAME Pau /A/\n1 BIRT\n2 DATE 1700\n";
+    assert_eq!(
+        n(year, "1 NAME Pau Oleguer /A/\n1 BIRT\n2 DATE 3 MAY 1701\n"),
+        1
+    );
+    // Outside the window, or known different sex.
+    assert_eq!(n(year, "1 NAME Pau Oleguer /A/\n1 BIRT\n2 DATE 1710\n"), 0);
+    assert_eq!(
+        n(
+            "1 NAME Maria /A/\n1 SEX F\n",
+            "1 NAME Maria Josep /A/\n1 SEX M\n"
+        ),
+        0
+    );
+    // The first died before the second was born: by year, and by day.
+    let second = "1 NAME Pau Oleguer /A/\n1 BIRT\n2 DATE 3 MAY 1701\n";
+    let dead = |d: &str| format!("{year}1 DEAT\n2 DATE {d}\n");
+    assert_eq!(n(&dead("1700"), second), 0);
+    assert_eq!(n(&dead("2 MAY 1701"), second), 0);
+    assert_eq!(n(second, &dead("2 MAY 1701")), 0);
+    // Same year without the day, or an open-ended death, proves nothing.
+    assert_eq!(n(&dead("1701"), second), 1);
+    assert_eq!(n(&dead("AFT 1700"), second), 1);
+}
+
+#[test]
+fn w313_different_second_names_need_exactly_one_date() {
+    let n = |a: &str, b: &str| sibling_msgs(a, b, "W313").len();
+    let dated = "1 NAME Blai Marc /A/\n1 BIRT\n2 DATE 11 JUN 1700\n";
+    assert_eq!(n(dated, "1 NAME Blai Hug /A/\n"), 1);
+    // Neither dated: ordinary compound names, not evidence.
+    assert_eq!(n("1 NAME Maria Rosa /A/\n", "1 NAME Maria Teresa /A/\n"), 0);
+    // Both dated by year: nothing is missing.
+    assert_eq!(
+        n(
+            "1 NAME Maria Rosa /A/\n1 BIRT\n2 DATE 1700\n",
+            "1 NAME Maria Teresa /A/\n1 BIRT\n2 DATE 1701\n"
+        ),
+        0
+    );
+}
+
+#[test]
+fn w313_reads_the_baptism_when_the_birth_is_missing() {
+    let n = |a: &str, b: &str| sibling_msgs(a, b, "W313").len();
+    let bapt = "1 NAME Pau /A/\n1 BAPM\n2 DATE 14 MAY 1700\n";
+    assert_eq!(
+        n(bapt, "1 NAME Pau Oleguer /A/\n1 CHR\n2 DATE 14 MAY 1700\n"),
+        1
+    );
+    // A baptism ten years later is a date: this is a second child.
+    assert_eq!(n(bapt, "1 NAME Pau /A/\n1 BIRT\n2 DATE 1710\n"), 0);
+    // W302 reads births only, so W313 keeps this same-name pair.
+    assert_eq!(n(bapt, "1 NAME Pau /A/\n1 BIRT\n2 DATE 1700\n"), 1);
+}
+
+#[test]
+fn w313_ignores_diacritics() {
+    let m = sibling_msgs("1 NAME Ramón /A/\n", "1 NAME Ramon /A/\n", "W313");
+    assert_eq!(m.len(), 1, "{m:?}");
+    // One pair per vowel, plus the two consonants.
+    for (a, b) in [
+        ("Tomàs", "Tomas"),
+        ("Andréu", "Andreu"),
+        ("Martí", "Marti"),
+        ("Jesús", "Jesus"),
+        ("Vicenç", "Vicenc"),
+        ("Begoña", "Begona"),
+    ] {
+        let m = sibling_msgs(
+            &format!("1 NAME {a} /A/\n"),
+            &format!("1 NAME {b} /A/\n"),
+            "W313",
+        );
+        assert_eq!(m.len(), 1, "{a} / {b}");
+    }
+    // The same letter as base plus combining accent.
+    let m = sibling_msgs("1 NAME Ramo\u{301}n /A/\n", "1 NAME Ramon /A/\n", "W313");
+    assert_eq!(m.len(), 1, "{m:?}");
+}
+
+/// Two namesakes born 1700 and 1705; `extra` goes on the elder, who is the
+/// husband of @F2@, and `fam2` holds that family's other lines.
+fn namesakes(extra: &str, fam2: &str) -> Vec<String> {
+    let g = wrap551(&format!(
+        "0 @I1@ INDI\n1 NAME Pau /A/\n1 BIRT\n2 DATE 1700\n{extra}1 FAMC @F1@\n1 FAMS @F2@\n\
+         0 @I2@ INDI\n1 NAME Pau /A/\n1 BIRT\n2 DATE 1705\n1 FAMC @F1@\n\
+         0 @I3@ INDI\n1 NAME Rosa /A/\n1 BIRT\n2 DATE 1730\n1 FAMC @F2@\n\
+         0 @F1@ FAM\n1 CHIL @I1@\n1 CHIL @I2@\n0 @F2@ FAM\n1 HUSB @I1@\n{fam2}"
+    ));
+    let r = lint_str(&g);
+    r.diags
+        .into_iter()
+        .filter(|d| d.code == "W314")
+        .map(|d| d.msg)
+        .collect()
+}
+
+#[test]
+fn w314_elder_namesake_still_alive() {
+    let msg = |proof: &str| {
+        vec![format!(
+            "@F1@: @I1@ (b. 1700, {proof}) was alive when namesake @I2@ was born (1705)"
+        )]
+    };
+    assert_eq!(namesakes("1 DEAT\n2 DATE 1760\n", ""), msg("died 1760"));
+    assert_eq!(namesakes("", "1 MARR\n2 DATE 1725\n"), msg("married 1725"));
+    assert_eq!(
+        namesakes("", "1 MARR\n2 DATE BEF 1725\n1 CHIL @I3@\n"),
+        msg("had a child in 1730")
+    );
+    // An undated union: a five-year-old cannot have married and died.
+    assert_eq!(namesakes("", ""), msg("has a spouse or children"));
+}
+
+#[test]
+fn w314_stays_silent_without_proof_of_life() {
+    let n = |a: &str, b: &str| sibling_msgs(a, b, "W314").len();
+    let elder = |born: &str, died: &str| {
+        format!("1 NAME Pau /A/\n1 SEX M\n1 BIRT\n2 DATE {born}\n1 DEAT\n2 DATE {died}\n")
+    };
+    let younger = |born: &str| format!("1 NAME Pau /A/\n1 BIRT\n2 DATE {born}\n");
+    assert_eq!(n(&elder("1700", "1760"), &younger("1705")), 1);
+    // Order in the file does not matter.
+    assert_eq!(n(&younger("1705"), &elder("1700", "1760")), 1);
+    // The ordinary case: the elder died first, or in the same year.
+    assert_eq!(n(&elder("1700", "1702"), &younger("1705")), 0);
+    assert_eq!(n(&elder("1700", "1705"), &younger("1705")), 0);
+    assert_eq!(n(&elder("1700", "BEF 1760"), &younger("1705")), 0);
+    // Nothing known about the elder's later life.
+    assert_eq!(n(&younger("1700"), &younger("1705")), 0);
+    // Inside the window W302 already reports the pair.
+    assert_eq!(n(&elder("1700", "1760"), &younger("1702")), 0);
+    // Open-ended births may be in the other order.
+    assert_eq!(n(&elder("AFT 1700", "1760"), &younger("1705")), 0);
+    assert_eq!(n(&elder("1700", "1760"), &younger("BEF 1705")), 0);
+    // Undated, another name, another sex.
+    assert_eq!(n(&elder("1700", "1760"), "1 NAME Pau /A/\n"), 0);
+    assert_eq!(
+        n(
+            &elder("1700", "1760"),
+            "1 NAME Pere /A/\n1 BIRT\n2 DATE 1705\n"
+        ),
+        0
+    );
+    assert_eq!(
+        n(
+            &elder("1700", "1760"),
+            "1 NAME Pau /A/\n1 SEX F\n1 BIRT\n2 DATE 1705\n"
+        ),
+        0
+    );
+}
+
+#[test]
+fn w314_reads_years_written_on_the_event_line() {
+    // Some exporters write "1 BIRT 1700" with no DATE below it.
+    let died = sibling_msgs(
+        "1 NAME Pau /A/\n1 BIRT 1700\n1 DEAT 1760\n",
+        "1 NAME Pau /A/\n1 BIRT 1705\n",
+        "W314",
+    );
+    assert_eq!(
+        died,
+        ["@F1@: @I1@ (b. 1700, died 1760) was alive when namesake @I2@ was born (1705)"]
+    );
+    assert_eq!(namesakes("", "1 MARR 1725\n").len(), 1);
+    // An infant's marriage year before the namesake is no proof of life.
+    assert_eq!(namesakes("", "1 MARR 1704\n").len(), 0);
+}
+
+#[test]
+fn w313_same_day_works_in_every_month_and_rejects_impossible_days() {
+    let hits = |date: &str| {
+        sibling_msgs(
+            &format!("1 NAME Vicenta /A/\n1 SEX F\n1 BIRT\n2 DATE {date}\n"),
+            &format!("1 NAME Vicente /A/\n1 SEX M\n1 BIRT\n2 DATE {date}\n"),
+            "W313",
+        )
+        .len()
+    };
+    for month in [
+        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+    ] {
+        assert_eq!(hits(&format!("28 {month} 1701")), 1, "{month}");
+    }
+    // A leap day exists only in leap years; the rest are not exact days.
+    assert_eq!(hits("29 FEB 1704"), 1);
+    for date in [
+        "29 FEB 1701",
+        "32 JAN 1701",
+        "10 XYZ 1701",
+        "JAN 1701",
+        "ABT 1701",
+        "@#DFRENCH R@ 1 VEND 1701",
+    ] {
+        assert_eq!(hits(date), 0, "{date}");
+    }
+}
+
+#[test]
+fn w707_spouse_who_died_in_childhood() {
+    // The other face of W314: one record holding an infant's burial and an
+    // adult's marriage.
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME Pau /A/\n1 BIRT\n2 DATE 1700\n1 DEAT\n2 DATE 1702\n1 FAMS @F1@\n\
+         0 @F1@ FAM\n1 HUSB @I1@\n1 MARR\n2 DATE AFT 1702\n",
+    );
+    assert!(has_with(&g, "W707", "hygiene"));
+}

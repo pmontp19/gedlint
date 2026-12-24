@@ -146,7 +146,13 @@ runs:
           fi
 
           if [ "$ARCHIVE" = "zip" ]; then
-            unzip -q "$CACHE/pkg.$ARCHIVE" -d "$CACHE"
+            # Newer Windows images ship 7z but no unzip. cd first: 7z is a
+            # native program and does not understand Git Bash paths.
+            if command -v unzip >/dev/null; then
+              unzip -q "$CACHE/pkg.$ARCHIVE" -d "$CACHE"
+            else
+              (cd "$CACHE" && 7z x -y "pkg.$ARCHIVE" >/dev/null)
+            fi
           else
             tar xzf "$CACHE/pkg.$ARCHIVE" -C "$CACHE"
           fi
