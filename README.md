@@ -1,6 +1,6 @@
 # gedlint
 
-> **Alpha software.** Rules, exit codes, output and the baseline format can change between releases, and new rules can turn a green CI red. The floating `v1` Action tag moves on every release without notice: pin a full version tag (`@v0.12.0`) or a commit SHA if you need stable results.
+> **Alpha software.** Rules, exit codes, output and the baseline format can change between releases, and new rules can turn a green CI red. The floating `v1` Action tag moves on every release without notice: pin a full version tag (`@v0.13.0`) or a commit SHA if you need stable results.
 
 GEDCOM linter in Rust: fast, single binary, streaming for large files, dual 5.5.1 (legacy, MyHeritage exports) + 7.0 (formal spec) support.
 
