@@ -45,7 +45,7 @@ pub(crate) fn check_age(diags: &mut Vec<Diag>, line: usize, value: &str, version
 /// each unit once. Every token needs its unit: "76" is not an age. Weeks
 /// were introduced in 7.0 (5.5.1 has y/m/d only), 7.0 requires the space
 /// after a bound ("-ageBound D"), and no version caps the digits.
-fn age_duration_ok(v: &str, version: Version) -> bool {
+pub(crate) fn age_duration_ok(v: &str, version: Version) -> bool {
     let mut s = v;
     if let Some(rest) = s.strip_prefix('<').or_else(|| s.strip_prefix('>')) {
         if version == Version::V70 {

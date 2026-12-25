@@ -67,10 +67,9 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: macos-15, target: aarch64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -113,10 +112,23 @@ jobs:
           path: gedlint-${{ env.TAG }}-*
           if-no-files-found: error
 
+  # On its own, so that a missing macOS runner cannot hold back the other
+  # targets. GitHub cancels a job that gets no runner; "Re-run failed jobs" on
+  # the run then builds macOS and adds its archive to the release.
+  build-macos:
+    needs: guard
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps: *build-steps
+
   publish:
+    if: ${{ (inputs.tag || github.ref_name) != 'v1' }}
     needs: build
     runs-on: ubuntu-latest
-    steps:
+    steps: &publish-steps
       - uses: actions/checkout@v7
         # gh resolves the repository from the checkout; without it,
         # `gh release create --verify-tag` dies on "not a git repository".
@@ -141,3 +153,17 @@ jobs:
             gh release create "$TAG" --verify-tag --generate-notes \
               --title "$TAG" gedlint-*
           fi
+
+  publish-macos:
+    if: ${{ (inputs.tag || github.ref_name) != 'v1' }}
+    needs: [publish, build-macos]
+    runs-on: ubuntu-latest
+    steps: *publish-steps
+
+  # v1 overwrites archives in place, so it ships all four targets or none:
+  # otherwise the old macOS binary would stay next to the new ones.
+  publish-v1:
+    if: ${{ (inputs.tag || github.ref_name) == 'v1' }}
+    needs: [build, build-macos]
+    runs-on: ubuntu-latest
+    steps: *publish-steps

@@ -560,7 +560,7 @@ fn known_sex(st: &People, xref: &str) -> Option<char> {
 }
 
 /// The birth DATE text, or the baptism's when the birth has none.
-fn birth_text<'a>(st: &'a People, xref: &str) -> Option<&'a str> {
+pub(crate) fn birth_text<'a>(st: &'a People, xref: &str) -> Option<&'a str> {
     st.indi_birth_raw
         .get(xref)
         .or_else(|| st.indi_bapt_raw.get(xref))

@@ -55,6 +55,8 @@ pub struct Thresholds {
     pub max_spouse_gap: i64,
     /// W707: marriage (or death of a married person) younger than this warns.
     pub min_marriage_age: i64,
+    /// W315: an adult's stated age may be off by this many years.
+    pub age_tolerance: i64,
 }
 
 impl Default for Thresholds {
@@ -69,6 +71,7 @@ impl Default for Thresholds {
             max_alive_years: 110,
             max_spouse_gap: 25,
             min_marriage_age: 16,
+            age_tolerance: 3,
         }
     }
 }
@@ -374,6 +377,10 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
                         check_threshold_range(no, &key, n, 0, 30)?;
                         thresholds.min_marriage_age = n;
                     }
+                    "age-tolerance" => {
+                        check_threshold_range(no, &key, n, 0, 20)?;
+                        thresholds.age_tolerance = n;
+                    }
                     _ => {
                         return Err(err(
                             no,
@@ -416,6 +423,7 @@ fn threshold_names() -> Vec<String> {
         "max-alive-years",
         "max-spouse-gap",
         "min-marriage-age",
+        "age-tolerance",
     ]
     .iter()
     .map(|k| format!("\"{k}\""))
