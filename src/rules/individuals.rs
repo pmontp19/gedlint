@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::config::Thresholds;
 use crate::diag::{Category, Diag, Severity};
-use crate::parse::{is_aft, is_bef, norm_name, year_of, Line, Version};
+use crate::parse::{fold_accents, is_aft, is_bef, norm_name, year_of, Line, Version};
 use crate::rules::consistency::norm_given;
 use crate::rules::dates::date_ordinal;
 use crate::rules::graph::Graph;
@@ -591,21 +591,10 @@ fn died_before_birth_of(st: &People, x: &str, other: &str) -> bool {
 /// Lowercase given-name words without Latin diacritics, so that "Ramón" and
 /// "Ramon" compare equal.
 fn given_words(name: &str) -> Vec<String> {
-    let folded: String = norm_given(name)
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            other => other,
-        })
-        .collect();
-    folded.split_whitespace().map(str::to_string).collect()
+    fold_accents(&norm_given(name))
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
 }
 
 /// Two spellings or genders of one name: a stem of at least four letters and

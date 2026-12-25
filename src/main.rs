@@ -63,7 +63,7 @@ fn help() -> String {
         W401 PLAC+URL,\n  \
         W402 style (NAME/DATE), W403 NOTE+HTML,\n  \
         W102 encoding/style, U501/U502 upgrade path 5.5.1 -> 7.0,\n  \
-        hygiene W701-W713 (opt-in: spacing, caps, places, MyHeritage-style consistency, line length)"
+        hygiene W701-W715 (opt-in: spacing, caps, places, MyHeritage-style consistency, line length)"
     )
 }
 
