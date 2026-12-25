@@ -3386,3 +3386,110 @@ fn w707_spouse_who_died_in_childhood() {
     );
     assert!(has_with(&g, "W707", "hygiene"));
 }
+
+/// A death at `age` for someone with the given birth and death dates.
+fn death_at(birth: &str, death: &str, age: &str) -> String {
+    wrap551(&format!(
+        "0 @I1@ INDI\n1 NAME Blai /A/\n1 BIRT\n2 DATE {birth}\n1 DEAT\n2 AGE {age}\n2 DATE {death}\n"
+    ))
+}
+
+#[test]
+fn w315_age_that_does_not_fit_the_dates() {
+    let r = lint_str(&death_at("5 MAR 1801", "9 JUN 1850", "42y"));
+    let d = r.diags.iter().find(|d| d.code == "W315").expect("W315");
+    assert_eq!(
+        d.msg,
+        "@I1@: age 42y at DEAT (9 JUN 1850) does not fit the birth (5 MAR 1801), which gives about 49y"
+    );
+    assert_eq!(d.line, 10, "reports at the AGE line, written before DATE");
+    // Too old is as wrong as too young.
+    assert!(has(&death_at("5 MAR 1801", "9 JUN 1850", "60y"), "W315"));
+    let hit = |b: &str, d: &str, a: &str| has(&death_at(b, d, a), "W315");
+    // Exact, and inside the default tolerance of three years.
+    assert!(!hit("5 MAR 1801", "9 JUN 1850", "49y"));
+    assert!(!hit("5 MAR 1801", "9 JUN 1850", "46y"));
+    // Two bare years leave one more year of doubt on each side.
+    assert!(!hit("1801", "1850", "44y"));
+    assert!(hit("1801", "1850", "43y"));
+    // Bounds.
+    assert!(!hit("1801", "1850", "> 40y"));
+    assert!(hit("1801", "1850", "> 60y"));
+    assert!(!hit("1801", "1850", "< 60y"));
+    assert!(hit("1801", "1850", "< 40y"));
+}
+
+#[test]
+fn w315_children_get_one_year() {
+    let hit = |b: &str, d: &str, a: &str| has(&death_at(b, d, a), "W315");
+    assert!(!hit("1 JAN 1801", "1 DEC 1801", "11m"));
+    assert!(hit("1 JAN 1801", "1 JAN 1804", "11m"));
+    assert!(!hit("1 JAN 1801", "20 JAN 1801", "19d"));
+    assert!(hit("1 JAN 1801", "1 JAN 1804", "2m 3d"));
+    assert!(hit("1 JAN 1801", "1 JAN 1804", "20d"));
+    // The three words 5.5.1 allows.
+    assert!(!hit("1 JAN 1801", "1 DEC 1801", "INFANT"));
+    assert!(hit("1 JAN 1801", "1 JAN 1809", "INFANT"));
+    assert!(!hit("1 JAN 1801", "1 JAN 1807", "CHILD"));
+    assert!(hit("1 JAN 1801", "1 JAN 1840", "CHILD"));
+    assert!(!hit("1 JAN 1801", "1 JAN 1801", "STILLBORN"));
+}
+
+#[test]
+fn w315_skips_what_it_cannot_compare() {
+    let hit = |b: &str, d: &str, a: &str| has(&death_at(b, d, a), "W315");
+    assert!(!hit("ABT 1801", "1850", "20y"));
+    assert!(!hit("1801", "BEF 1850", "20y"));
+    // A malformed age is W404's, a death before the birth W301's.
+    assert!(!hit("1801", "1850", "20"));
+    assert!(!hit("1850", "1801", "20y"));
+    // No event date, no birth.
+    assert!(!has(
+        &wrap551("0 @I1@ INDI\n1 NAME Blai /A/\n1 BIRT\n2 DATE 1801\n1 DEAT\n2 AGE 20y\n1 BURI\n2 DATE 1850\n"),
+        "W315"
+    ));
+    assert!(!has(
+        &wrap551("0 @I1@ INDI\n1 NAME Blai /A/\n1 DEAT\n2 DATE 1850\n2 AGE 20y\n"),
+        "W315"
+    ));
+    // The citation's date is not the event's.
+    assert!(!has(
+        &wrap551("0 @I1@ INDI\n1 NAME Blai /A/\n1 BIRT\n2 DATE 1801\n1 DEAT\n2 AGE 20y\n2 SOUR x\n3 DATA\n4 DATE 1850\n"),
+        "W315"
+    ));
+}
+
+#[test]
+fn w315_reads_the_spouses_ages_and_the_tolerance() {
+    let fam = |husb: &str, wife: &str| {
+        wrap551(&format!(
+            "0 @I1@ INDI\n1 NAME Blai /A/\n1 BAPM\n2 DATE 1801\n1 FAMS @F1@\n\
+             0 @I2@ INDI\n1 NAME Vicenta /B/\n1 BIRT\n2 DATE 1805\n1 FAMS @F1@\n\
+             0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 MARR\n2 DATE 1830\n\
+             2 HUSB\n3 AGE {husb}\n2 WIFE\n3 AGE {wife}\n"
+        ))
+    };
+    assert!(!has(&fam("29y", "25y"), "W315"));
+    let people = |g: &str| -> Vec<String> {
+        lint_str(g)
+            .diags
+            .into_iter()
+            .filter(|d| d.code == "W315")
+            .map(|d| d.msg[..4].to_string())
+            .collect()
+    };
+    // The husband has only a baptism date.
+    assert_eq!(people(&fam("20y", "25y")), ["@I1@"]);
+    assert_eq!(people(&fam("29y", "40y")), ["@I2@"]);
+    // A family with no husband link has nobody to compare.
+    let orphan = wrap551("0 @F1@ FAM\n1 MARR\n2 DATE 1830\n2 HUSB\n3 AGE 20y\n");
+    assert!(!has(&orphan, "W315"));
+    // Tolerance.
+    let g = death_at("5 MAR 1801", "9 JUN 1850", "42y");
+    assert!(!has_thr(&g, "W315", "age-tolerance = 7\n"));
+    assert!(has_thr(
+        &death_at("5 MAR 1801", "9 JUN 1850", "47y"),
+        "W315",
+        "age-tolerance = 0\n"
+    ));
+}

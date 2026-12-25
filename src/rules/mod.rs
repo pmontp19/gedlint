@@ -5,6 +5,7 @@
 //! piece of mutable state (`Structure`, `Graph`, `People`, `Events`, `Names`,
 //! `EnumState`); the pass itself only owns the traversal cursor.
 
+pub(crate) mod ages;
 pub(crate) mod consistency;
 pub(crate) mod dates;
 pub(crate) mod encoding;
@@ -26,6 +27,7 @@ use crate::config::Thresholds;
 use crate::diag::{Category, Diag, Report, Severity};
 use crate::parse::{detect_version, parse_line, split_lines, truncate, Line, BOM_LEN};
 
+use ages::Ages;
 use consistency::Consistency;
 use enums::EnumState;
 use events::Events;
@@ -66,6 +68,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
     let mut names = Names::default();
     let mut enum_state = EnumState::default();
     let mut consistency = Consistency::default();
+    let mut ages = Ages::default();
 
     // Traversal cursor owned by the pass itself.
     let mut cur: Option<(String, String)> = None; // (xref, kind)
@@ -100,6 +103,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
         // A NAME run ends here: any level <= 1 line closes the CONC/CONT run.
         if lvl <= 1 {
             names::flush(&mut diags, &mut names, &mut people.indi_name);
+            ages.close_event();
         }
         structure::check_position(&mut diags, &mut structure, l, lvl);
         structure::check_level_jump(&mut diags, &mut structure, l, lvl);
@@ -198,6 +202,9 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
         }
         structure::check_head_vers(&mut diags, &mut structure, l, lvl, &parent);
         graph::sub_pointer(&mut graph, l, &cur);
+        if let Some((xref, _)) = cur.as_ref() {
+            ages.sub_line(l, xref, &cur_sub, parent_tag);
+        }
         // W306 enum values + OTHER/PHRASE tracking.
         {
             let rec = cur.clone().map(|c| c.0).unwrap_or_default();
@@ -269,6 +276,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
 
     // A NAME run ending at EOF (NAME directly before TRLR) still needs W402.
     names::flush(&mut diags, &mut names, &mut people.indi_name);
+    ages.close_event();
 
     structure::finish(&mut diags, &structure, version);
     enums::finish(&mut diags, &enum_state);
@@ -285,6 +293,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
     individuals::finish_duplicates(&mut diags, &people, &graph, thr);
     individuals::finish_sibling_duplicates(&mut diags, &people, &graph, thr);
     individuals::finish_living_namesakes(&mut diags, &people, &graph, thr);
+    ages::finish(&mut diags, &ages, &people, &graph, thr);
     hygiene::finish_sibling_spacing(&mut diags, &people, &graph, thr);
     consistency::finish_all(&mut diags, &consistency, &people, &graph, thr);
 

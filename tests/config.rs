@@ -444,8 +444,9 @@ fn thresholds_default_to_historical_values() {
             t.max_alive_years,
             t.max_spouse_gap,
             t.min_marriage_age,
+            t.age_tolerance,
         ),
-        (105, 13, 50, 70, 2, 240, 110, 25, 16)
+        (105, 13, 50, 70, 2, 240, 110, 25, 16, 3)
     );
 }
 
