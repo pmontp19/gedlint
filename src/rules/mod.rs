@@ -11,6 +11,7 @@ pub(crate) mod dates;
 pub(crate) mod encoding;
 pub(crate) mod enums;
 pub(crate) mod events;
+pub(crate) mod evidence;
 pub(crate) mod graph;
 pub(crate) mod hispanic_naming;
 pub(crate) mod hygiene;
@@ -31,6 +32,7 @@ use ages::Ages;
 use consistency::Consistency;
 use enums::EnumState;
 use events::Events;
+use evidence::Evidence;
 use graph::Graph;
 use individuals::People;
 use names::Names;
@@ -69,6 +71,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
     let mut enum_state = EnumState::default();
     let mut consistency = Consistency::default();
     let mut ages = Ages::default();
+    let mut evidence = Evidence::default();
 
     // Traversal cursor owned by the pass itself.
     let mut cur: Option<(String, String)> = None; // (xref, kind)
@@ -126,6 +129,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
             }
             // Birth/death resolve at record change via the already stored maps.
             cur_sub.clear();
+            evidence.open_record(&mut diags, l);
             names.reported.clear();
             events.cur_event = None;
             structure::enter_record(&mut diags, &mut structure, l, version);
@@ -135,6 +139,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
 
         if lvl == 1 {
             cur_sub = l.tag.clone();
+            evidence.line(l, &cur_sub, parent_tag);
             events.cur_event = None;
             structure::check_record_required_sub(&mut structure, l, lvl, parent_tag);
             structure::check_head_char(&mut diags, &structure, l, version);
@@ -191,6 +196,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
         }
 
         // Level >= 2.
+        evidence.line(l, &cur_sub, parent_tag);
         names::continue_value(&mut diags, &mut names, &mut people.indi_name, l, lvl);
         // The FORM under a record-level OBJE FILE (E009, 7.0).
         structure::check_record_required_sub(&mut structure, l, lvl, parent_tag);
@@ -277,6 +283,7 @@ pub(crate) fn lint_lines_with(text: &str, thr: &Thresholds) -> Report {
     // A NAME run ending at EOF (NAME directly before TRLR) still needs W402.
     names::flush(&mut diags, &mut names, &mut people.indi_name);
     ages.close_event();
+    evidence.finish(&mut diags);
 
     structure::finish(&mut diags, &structure, version);
     enums::finish(&mut diags, &enum_state);

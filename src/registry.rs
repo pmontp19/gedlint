@@ -915,6 +915,32 @@ or text payloads. Multibyte encodings such as UTF-8 can also exceed 255 bytes ev
 is within limit.",
         remedy: "Split the long line using CONC continuation lines (at level + 1 for standard tags like NOTE, or at the same level for existing CONT/CONC lines).",
     },
+    RuleMeta {
+        code: "W714",
+        name: "unsourced-exact-date",
+        ruleset: "hygiene",
+        category: Category::Suspicious,
+        default_severity: Severity::Info,
+        default_enabled: false,
+        fixable: None,
+        example: None,
+        title: "Say where an exact date comes from",
+        why: "Somebody read an exact day in a register, a book or another tree. A record that gives the day and has no source, image or note at all leaves the next reader no way to check it, and such dates are often copied from an online tree that had no source either. When two records disagree, there is nothing to decide with.",
+        remedy: "Add the source to the event, or a note that says where the date was copied from. Treat this as a work list, not as an error: the date may well be right. Any source, image or note in the record silences the check, even one about another event.",
+    },
+    RuleMeta {
+        code: "W715",
+        name: "burial-date-as-death",
+        ruleset: "hygiene",
+        category: Category::Suspicious,
+        default_severity: Severity::Info,
+        default_enabled: false,
+        fixable: None,
+        example: None,
+        title: "Check deaths dated on the day of the burial",
+        why: "Parish burial registers often give only the day of the burial, a day or two after the death. Copied into the death field, that day becomes a false exact date, and ages counted in days, posthumous children and widowhood are then measured from the wrong day. This check looks for a death on an exact day, no burial event, and a note or source text that names a burial and never a death.",
+        remedy: "Read the entry again. If the day is that of the burial, move it to a burial event and give the death an approximate date. If the day is right, say in the note that the person died on it. The words are recognized in English, Catalan, Spanish, French and Latin.",
+    },
 ];
 
 /// Look up a rule by its code. Exact match: codes are uppercase by

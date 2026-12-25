@@ -3493,3 +3493,82 @@ fn w315_reads_the_spouses_ages_and_the_tolerance() {
         "age-tolerance = 0\n"
     ));
 }
+
+#[test]
+fn w714_exact_date_without_any_source() {
+    let g = |extra: &str| {
+        wrap551(&format!(
+            "0 @I1@ INDI\n1 NAME Blai /A/\n1 BIRT\n2 DATE 5 MAR 1801\n1 DEAT\n2 DATE 9 JUN 1850\n{extra}"
+        ))
+    };
+    let hits: Vec<_> = lint_str_with_hygiene(&g(""));
+    assert_eq!(
+        hits,
+        ["@I1@: exact date for BIRT, DEAT but no source, image or note in the record"]
+    );
+    assert!(!has(&g(""), "W714"), "opt-in");
+    // Anything that can say where the date comes from is enough.
+    for extra in [
+        "2 SOUR @S1@\n",
+        "1 OBJE\n2 FILE a.jpg\n",
+        "1 NOTE From the parish book\n",
+    ] {
+        assert!(!has_with(&g(extra), "W714", "hygiene"), "{extra}");
+    }
+    // Year only, approximate, or an event outside the list.
+    for body in [
+        "1 BIRT\n2 DATE 1801\n",
+        "1 BIRT\n2 DATE ABT 5 MAR 1801\n",
+        "1 OCCU Weaver\n2 DATE 5 MAR 1801\n",
+    ] {
+        let g = wrap551(&format!("0 @I1@ INDI\n1 NAME Blai /A/\n{body}"));
+        assert!(!has_with(&g, "W714", "hygiene"), "{body}");
+    }
+    let fam = wrap551("0 @F1@ FAM\n1 MARR\n2 DATE 5 MAR 1801\n");
+    assert!(has_with(&fam, "W714", "hygiene"));
+    // One record's source does not cover the next one.
+    let two = wrap551(
+        "0 @I1@ INDI\n1 NAME Blai /A/\n1 NOTE x\n0 @I2@ INDI\n1 NAME Lluc /A/\n1 BIRT\n2 DATE 5 MAR 1801\n",
+    );
+    assert!(has_with(&two, "W714", "hygiene"));
+}
+
+fn lint_str_with_hygiene(g: &str) -> Vec<String> {
+    let cfg = gedlint::parse_config("[lints]\npresets = [\"recommended\", \"hygiene\"]\n").unwrap();
+    gedlint::lint_str_with(g, &cfg)
+        .diags
+        .into_iter()
+        .filter(|d| d.code == "W714" || d.code == "W715")
+        .map(|d| d.msg)
+        .collect()
+}
+
+#[test]
+fn w715_burial_date_in_the_death_field() {
+    let g = |date: &str, rest: &str| {
+        wrap551(&format!(
+            "0 @I1@ INDI\n1 NAME Blai /A/\n1 DEAT\n2 DATE {date}\n{rest}"
+        ))
+    };
+    let hit = |date: &str, rest: &str| has_with(&g(date, rest), "W715", "hygiene");
+    let day = "9 JUN 1850";
+    assert_eq!(
+        lint_str_with_hygiene(&g(day, "1 NOTE Buried in the old churchyard\n")),
+        ["@I1@: death on 9 JUN 1850 but the text speaks only of a burial"]
+    );
+    assert!(!has(&g(day, "1 NOTE Buried here\n"), "W715"), "opt-in");
+    // Other languages, accents, a word split by CONC, a source's text.
+    assert!(hit(day, "1 NOTE fou enterrat al vas de la família\n"));
+    assert!(hit(day, "1 NOTE se le dio SEPULTURA\n"));
+    assert!(hit(day, "1 NOTE ha donat sepul\n2 CONC tura al cadaver\n"));
+    assert!(hit(day, "1 NOTE Llibre 3\n2 CONT inhumació\n"));
+    assert!(hit(day, "1 SOUR @S1@\n2 DATA\n3 TEXT sepultus est\n"));
+    // The text also speaks of the death.
+    assert!(!hit(day, "1 NOTE Morí ahir i fou enterrat avui\n"));
+    assert!(!hit(day, "1 NOTE died on the 8th, buried on the 9th\n"));
+    // No text on the matter, a burial event, or no exact day.
+    assert!(!hit(day, "1 NOTE Weaver\n"));
+    assert!(!hit(day, "1 NOTE Buried here\n1 BURI\n2 DATE 9 JUN 1850\n"));
+    assert!(!hit("1850", "1 NOTE Buried here\n"));
+    assert!(!hit("ABT 9 JUN 1850", "1 NOTE Buried here\n"));
+}

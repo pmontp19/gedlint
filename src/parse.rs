@@ -308,6 +308,24 @@ pub(crate) fn norm_name(s: &str) -> String {
         .join(" ")
 }
 
+/// Drop the diacritics of lowercase Latin text, precomposed or combining.
+pub(crate) fn fold_accents(lower: &str) -> String {
+    lower
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect()
+}
+
 pub(crate) fn truncate(s: &str, n: usize) -> String {
     // Cut on char boundaries: &s[..n] panics when n splits a multibyte char
     // (e.g. a long Catalan PLAC with a URL near byte 60).
