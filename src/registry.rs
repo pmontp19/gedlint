@@ -941,6 +941,22 @@ is within limit.",
         why: "Parish burial registers often give only the day of the burial, a day or two after the death. Copied into the death field, that day becomes a false exact date, and ages counted in days, posthumous children and widowhood are then measured from the wrong day. This check looks for a death on an exact day, no burial event, and a note or source text that names a burial and never a death.",
         remedy: "Read the entry again. If the day is that of the burial, move it to a burial event and give the death an approximate date. If the day is right, say in the note that the person died on it. The words are recognized in English, Catalan, Spanish, French and Latin.",
     },
+    RuleMeta {
+        code: "W716",
+        name: "unused-record",
+        ruleset: "hygiene",
+        category: Category::Suspicious,
+        default_severity: Severity::Info,
+        default_enabled: false,
+        fixable: None,
+        example: Some((
+            "0 @I1@ INDI\n1 NAME Joan /Torres/\n0 @S1@ SOUR\n1 TITL Parish register",
+            "0 @I1@ INDI\n1 NAME Joan /Torres/\n1 SOUR @S1@\n0 @S1@ SOUR\n1 TITL Parish register",
+        )),
+        title: "Link or remove empty families and unreferenced records",
+        why: "An empty family with no spouses or children, or a source, repository, media object or shared note that nothing in the file points to, is almost always a leftover from a merge, a split or a deleted person. Importers still load every dead record into your source and media lists, cluttering citations and hiding which records actually back the tree.",
+        remedy: "Attach the record to the person, family or event it belongs to, or delete the leftover record if it is no longer needed. This check is opt-in and never deletes records automatically, so a work-in-progress source library can silence it in [lints.rules].",
+    },
 ];
 
 /// Look up a rule by its code. Exact match: codes are uppercase by
