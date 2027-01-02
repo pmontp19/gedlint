@@ -3053,17 +3053,110 @@ fn w203_repeated_chil_and_fams_report_once_and_keep_one_edge() {
         .starts_with("duplicate FAMS @F2@ in @I1@ (first at line")));
     // The repeat is dropped, so no other rule sees a second edge.
     assert!(!has(&g, "W202"), "{:?}", codes(&g));
+    assert!(!has(&g, "W204"), "{:?}", codes(&g));
     // Distinct targets and a repeated FAMC (one per PEDI in 7.0) stay silent.
     let ok = wrap551(
         "0 @I1@ INDI\n1 NAME A /B/\n1 FAMC @F1@\n2 PEDI BIRTH\n1 FAMC @F1@\n2 PEDI ADOPTED\n1 FAMS @F2@\n1 FAMS @F3@\n\
          0 @F1@ FAM\n1 CHIL @I1@\n0 @F2@ FAM\n1 HUSB @I1@\n0 @F3@ FAM\n1 HUSB @I1@\n",
     );
     assert!(!has(&ok, "W203"), "{:?}", codes(&ok));
+    assert!(!has(&ok, "W204"), "{:?}", codes(&ok));
     // @VOID@ is a placeholder, never a repeated link.
     let void = wrap551(
         "0 @I1@ INDI\n1 FAMS @VOID@\n1 FAMS @VOID@\n0 @F1@ FAM\n1 CHIL @VOID@\n1 CHIL @VOID@\n",
     );
     assert!(!has(&void, "W203"), "{:?}", codes(&void));
+    assert!(!has(&void, "W204"), "{:?}", codes(&void));
+}
+
+#[test]
+fn w204_fams_not_listed_in_fam_reports_fams_line() {
+    // HEAD551 is 4 lines, so the FAMS sits on line 7.
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 FAMS @F1@\n\
+         0 @I2@ INDI\n1 NAME C /D/\n1 FAMS @F1@\n\
+         0 @F1@ FAM\n1 WIFE @I2@\n",
+    );
+    let d = only(&g, "W204");
+    assert_eq!(d.line, 7, "W204 points at the FAMS line: {:?}", d);
+    assert!(
+        d.msg
+            .contains("@I1@: declares FAMS @F1@ but the FAM does not list them as HUSB or WIFE"),
+        "{}",
+        d.msg
+    );
+}
+
+#[test]
+fn w204_husb_and_wife_not_declaring_fams_report_spouse_lines() {
+    // HEAD551 is 4 lines:
+    // 5: 0 @I1@ INDI, 6: 1 NAME A /B/
+    // 7: 0 @I2@ INDI, 8: 1 NAME C /D/
+    // 9: 0 @F1@ FAM, 10: 1 HUSB @I1@, 11: 1 WIFE @I2@
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n\
+         0 @I2@ INDI\n1 NAME C /D/\n\
+         0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n",
+    );
+    let r = lint_str(&g);
+    let w204: Vec<_> = r.diags.iter().filter(|d| d.code == "W204").collect();
+    assert_eq!(w204.len(), 2, "{:?}", r.diags);
+    assert_eq!(w204[0].line, 10, "{:?}", w204[0]);
+    assert!(
+        w204[0]
+            .msg
+            .contains("@F1@: lists HUSB @I1@ but the INDI declares no FAMS"),
+        "{}",
+        w204[0].msg
+    );
+    assert_eq!(w204[1].line, 11, "{:?}", w204[1]);
+    assert!(
+        w204[1]
+            .msg
+            .contains("@F1@: lists WIFE @I2@ but the INDI declares no FAMS"),
+        "{}",
+        w204[1].msg
+    );
+}
+
+#[test]
+fn w204_symmetric_links_including_remarriage_stay_clean() {
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 FAMS @F1@\n1 FAMS @F2@\n\
+         0 @I2@ INDI\n1 NAME C /D/\n1 FAMS @F1@\n\
+         0 @I3@ INDI\n1 NAME E /F/\n1 FAMS @F2@\n\
+         0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n\
+         0 @F2@ FAM\n1 HUSB @I1@\n1 WIFE @I3@\n",
+    );
+    assert!(!has(&g, "W204"), "{:?}", codes(&g));
+}
+
+#[test]
+fn w204_skips_missing_targets_wrong_record_kinds_and_void() {
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 FAMS @F9@\n1 FAMS @I2@\n1 FAMS @VOID@\n\
+         0 @I2@ INDI\n1 NAME C /D/\n\
+         0 @S1@ SOUR\n1 TITL Parish\n\
+         0 @F1@ FAM\n1 HUSB @I9@\n1 WIFE @S1@\n\
+         0 @F2@ FAM\n1 HUSB @VOID@\n1 WIFE @VOID@\n",
+    );
+    assert!(!has(&g, "W204"), "{:?}", codes(&g));
+    assert!(has(&g, "E201"), "{:?}", codes(&g));
+}
+
+#[test]
+fn w204_duplicate_unmatched_fams_reports_once_with_w203() {
+    // HEAD551 is 4 lines: first FAMS is line 7, repeated FAMS is line 8.
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 FAMS @F1@\n1 FAMS @F1@\n\
+         0 @F1@ FAM\n",
+    );
+    let r = lint_str(&g);
+    let w203: Vec<_> = r.diags.iter().filter(|d| d.code == "W203").collect();
+    let w204: Vec<_> = r.diags.iter().filter(|d| d.code == "W204").collect();
+    assert_eq!(w203.len(), 1, "{:?}", r.diags);
+    assert_eq!(w204.len(), 1, "{:?}", r.diags);
+    assert_eq!(w204[0].line, 7, "{:?}", w204[0]);
 }
 
 fn siblings(a: &str, b: &str) -> String {
