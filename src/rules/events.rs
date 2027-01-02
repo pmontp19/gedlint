@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Category, Diag, Severity};
 use crate::parse::{is_inexact, year_of, Line, Version};
+use crate::rules::dates::is_strictly_before;
 
 // Common individual/family events whose detail singletons are {0:1}.
 const EVENT_TAGS: &[&str] = &[
@@ -273,59 +274,70 @@ pub(crate) fn finish(diags: &mut Vec<Diag>, st: &Events, version: Version) {
             let bapm = get("BAPM");
             let deat = get("DEAT");
             let buri = get("BURI");
-            let bad = |v: &str| is_inexact(v);
+            let earlier = |a_y: i64, a_v: &str, b_y: i64, b_v: &str| -> Option<(String, String)> {
+                if is_inexact(a_v) || is_inexact(b_v) {
+                    return None;
+                }
+                if a_y < b_y {
+                    Some((a_y.to_string(), b_y.to_string()))
+                } else if a_y == b_y && is_strictly_before(a_v, b_v) {
+                    Some((a_v.trim().to_string(), b_v.trim().to_string()))
+                } else {
+                    None
+                }
+            };
             if let (Some((_, by, bv, _)), Some((_, cy, cv, cl))) = (birt.clone(), chr.clone()) {
-                if cy < by && !bad(&bv) && !bad(&cv) {
+                if let Some((clbl, blbl)) = earlier(cy, &cv, by, &bv) {
                     diags.push(Diag::new(
                         "W310",
                         Category::Suspicious,
                         Severity::Error,
                         cl,
-                        format!("{}: CHR ({}) before BIRT ({})", rec, cy, by),
+                        format!("{}: CHR ({}) before BIRT ({})", rec, clbl, blbl),
                     ));
                 }
             }
             if let (Some((_, by, bv, _)), Some((_, ay, av, al))) = (birt.clone(), bapm.clone()) {
-                if ay < by && !bad(&bv) && !bad(&av) {
+                if let Some((albl, blbl)) = earlier(ay, &av, by, &bv) {
                     diags.push(Diag::new(
                         "W310",
                         Category::Suspicious,
                         Severity::Error,
                         al,
-                        format!("{}: BAPM ({}) before BIRT ({})", rec, ay, by),
+                        format!("{}: BAPM ({}) before BIRT ({})", rec, albl, blbl),
                     ));
                 }
             }
             if let (Some((_, dy, dv, _)), Some((_, uy, uv, ul))) = (deat.clone(), buri.clone()) {
-                if uy < dy && !bad(&dv) && !bad(&uv) {
+                if let Some((ulbl, dlbl)) = earlier(uy, &uv, dy, &dv) {
                     diags.push(Diag::new(
                         "W310",
                         Category::Suspicious,
                         Severity::Error,
                         ul,
-                        format!("{}: BURI ({}) before DEAT ({})", rec, uy, dy),
+                        format!("{}: BURI ({}) before DEAT ({})", rec, ulbl, dlbl),
                     ));
                 }
             }
             if let (Some((_, dy, dv, _)), Some((_, ay, av, al))) = (deat.clone(), bapm) {
-                if ay > dy && !bad(&dv) && !bad(&av) {
+                if let Some((dlbl, albl)) = earlier(dy, &dv, ay, &av) {
                     diags.push(Diag::new(
                         "W310",
                         Category::Suspicious,
                         Severity::Error,
                         al,
-                        format!("{}: BAPM ({}) after DEAT ({})", rec, ay, dy),
+                        format!("{}: BAPM ({}) after DEAT ({})", rec, albl, dlbl),
                     ));
                 }
             }
             if let (Some((_, dy, dv, _)), Some((_, cy, cv, cl))) = (deat, chr) {
-                if cy > dy && !bad(&dv) && !bad(&cv) {
+                if let Some((dlbl, clbl)) = earlier(dy, &dv, cy, &cv) {
                     diags.push(Diag::new(
                         "W310",
                         Category::Suspicious,
                         Severity::Error,
                         cl,
-                        format!("{}: CHR ({}) after DEAT ({})", rec, cy, dy),
+                        format!("{}: CHR ({}) after DEAT ({})", rec, clbl, dlbl),
                     ));
                 }
             }
