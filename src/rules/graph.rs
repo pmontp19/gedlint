@@ -187,7 +187,7 @@ pub(crate) fn generic_pointer(st: &mut Graph, l: &Line, xref: &str) {
     // subordinate FAMC), so it is not tracked here.
     let tracked = matches!(
         l.tag.as_str(),
-        "SOUR" | "OBJE" | "NOTE" | "SUBM" | "REPO" | "ASSO" | "ALIA" | "ANCI" | "DESI"
+        "SOUR" | "OBJE" | "NOTE" | "SNOTE" | "SUBM" | "REPO" | "ASSO" | "ALIA" | "ANCI" | "DESI"
     ) || l.tag.starts_with('_');
     if is_pointer(&l.value) && tracked {
         st.pending.push((
@@ -201,8 +201,10 @@ pub(crate) fn generic_pointer(st: &mut Graph, l: &Line, xref: &str) {
 
 /// Pointers below level 1 (event SOUR/OBJE/NOTE...) resolve for E201 too.
 pub(crate) fn sub_pointer(st: &mut Graph, l: &Line, cur: &Option<(String, String)>) {
-    let tracked = matches!(l.tag.as_str(), "SOUR" | "OBJE" | "NOTE" | "REPO" | "SUBM")
-        || l.tag.starts_with('_');
+    let tracked = matches!(
+        l.tag.as_str(),
+        "SOUR" | "OBJE" | "NOTE" | "SNOTE" | "REPO" | "SUBM"
+    ) || l.tag.starts_with('_');
     if is_pointer(&l.value) && tracked {
         let from = cur
             .clone()

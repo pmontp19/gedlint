@@ -3572,3 +3572,64 @@ fn w715_burial_date_in_the_death_field() {
     assert!(!hit("1850", "1 NOTE Buried here\n"));
     assert!(!hit("ABT 9 JUN 1850", "1 NOTE Buried here\n"));
 }
+
+#[test]
+fn w716_empty_fam_and_unreferenced_records() {
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME Blai /A/\n\
+         0 @F1@ FAM\n\
+         0 @S1@ SOUR\n1 TITL Unused parish book\n\
+         0 @R1@ REPO\n1 NAME Unused archive\n\
+         0 @O1@ OBJE\n1 FILE scan.jpg\n\
+         0 @N1@ NOTE Unused shared note\n\
+         0 @U1@ SUBM\n1 NAME Unreferenced submitter\n",
+    );
+    // Opt-in: default config stays silent.
+    assert!(!has(&g, "W716"), "W716 is opt-in");
+    let cfg = gedlint::parse_config("[lints]\npresets = [\"recommended\", \"hygiene\"]\n").unwrap();
+    let hits: Vec<String> = gedlint::lint_str_with(&g, &cfg)
+        .diags
+        .into_iter()
+        .filter(|d| d.code == "W716")
+        .map(|d| d.msg)
+        .collect();
+    assert_eq!(
+        hits,
+        vec![
+            "@F1@: empty FAM record (no spouses or children)",
+            "@S1@: SOUR record is never referenced",
+            "@R1@: REPO record is never referenced",
+            "@O1@: OBJE record is never referenced",
+            "@N1@: NOTE record is never referenced",
+        ],
+        "SUBM is spared while empty FAM and unreferenced SOUR/REPO/OBJE/NOTE fire"
+    );
+}
+
+#[test]
+fn w716_referenced_records_and_snote_stay_clean() {
+    let g70 = "0 HEAD\n1 GEDC\n2 VERS 7.0\n\
+         0 @I1@ INDI\n1 NAME Blai /A/\n1 FAMS @F1@\n1 OBJE @O1@\n1 SNOTE @N1@\n\
+         1 BIRT\n2 DATE 1850\n2 SOUR @S1@\n\
+         0 @F1@ FAM\n1 HUSB @I1@\n\
+         0 @S1@ SOUR\n1 TITL Parish book\n1 REPO @R1@\n\
+         0 @R1@ REPO\n1 NAME Archive\n\
+         0 @O1@ OBJE\n1 FILE scan.jpg\n2 FORM image/jpeg\n\
+         0 @N1@ SNOTE Shared note\n\
+         0 @N2@ SNOTE Orphan shared note\n\
+         0 TRLR\n";
+    let cfg = gedlint::parse_config("[lints]\npresets = [\"recommended\", \"hygiene\"]\n").unwrap();
+    let hits: Vec<String> = gedlint::lint_str_with(g70, &cfg)
+        .diags
+        .into_iter()
+        .filter(|d| d.code == "W716")
+        .map(|d| d.msg)
+        .collect();
+    assert_eq!(hits, vec!["@N2@: SNOTE record is never referenced"]);
+    // A self-reference does not rescue an otherwise unreferenced record.
+    let self_ref = wrap551("0 @S1@ SOUR\n1 TITL Loop\n1 SOUR @S1@\n");
+    assert!(has_with(&self_ref, "W716", "hygiene"));
+    // An empty FAM that an INDI still points at is left to W202/W204, not W716.
+    let pointed_fam = wrap551("0 @I1@ INDI\n1 NAME Blai /A/\n1 FAMC @F1@\n0 @F1@ FAM\n");
+    assert!(!has_with(&pointed_fam, "W716", "hygiene"));
+}

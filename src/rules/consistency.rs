@@ -63,6 +63,7 @@ pub(crate) fn finish_all(
     finish_marriage_age(diags, people, graph, thr);
     finish_same_first_name(diags, people, graph);
     finish_disconnected(diags, graph);
+    finish_unused_records(diags, graph);
     finish_name_hygiene(diags, st, people, graph);
     finish_children_surnames(diags, people, graph);
     finish_place_content(diags, st);
@@ -474,6 +475,48 @@ fn finish_disconnected(diags: &mut Vec<Diag>, graph: &Graph) {
                 format!("{}: individual is not connected to any family", xref),
             )
             .in_ruleset("hygiene"),
+        );
+    }
+}
+
+/// W716: empty FAM records (no HUSB/WIFE/CHIL and nothing pointing to them)
+/// and unreferenced SOUR, REPO, OBJE, NOTE or SNOTE records. Companion to
+/// W709 for the non-individual leftovers of merges and partial deletions.
+fn finish_unused_records(diags: &mut Vec<Diag>, graph: &Graph) {
+    use std::collections::HashSet;
+    let mut referenced: HashSet<&String> = HashSet::new();
+    for (_, from, _, target) in &graph.pending {
+        if from != target {
+            referenced.insert(target);
+        }
+    }
+    let mut unused: Vec<(&String, &str, usize)> = Vec::new();
+    for (xref, (kind, line)) in &graph.records {
+        match kind.as_str() {
+            "FAM" => {
+                let has_member = graph.fam_husb.contains_key(xref)
+                    || graph.fam_wife.contains_key(xref)
+                    || graph.fam_chil.get(xref).is_some_and(|c| !c.is_empty());
+                if !has_member && !referenced.contains(xref) {
+                    unused.push((xref, "FAM", *line));
+                }
+            }
+            "SOUR" | "REPO" | "OBJE" | "NOTE" | "SNOTE" if !referenced.contains(xref) => {
+                unused.push((xref, kind.as_str(), *line));
+            }
+            _ => {}
+        }
+    }
+    unused.sort();
+    for (xref, kind, line) in unused {
+        let msg = if kind == "FAM" {
+            format!("{}: empty FAM record (no spouses or children)", xref)
+        } else {
+            format!("{}: {} record is never referenced", xref, kind)
+        };
+        diags.push(
+            Diag::new("W716", Category::Suspicious, Severity::Info, line, msg)
+                .in_ruleset("hygiene"),
         );
     }
 }
