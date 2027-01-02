@@ -9,7 +9,7 @@ use crate::config::Thresholds;
 use crate::diag::{Category, Diag, Severity};
 use crate::parse::{fold_accents, is_aft, is_bef, norm_name, year_of, Line, Version};
 use crate::rules::consistency::norm_given;
-use crate::rules::dates::date_ordinal;
+use crate::rules::dates::{date_ordinal, is_strictly_before};
 use crate::rules::graph::Graph;
 
 /// Per-individual and per-family facts collected during the pass.
@@ -169,39 +169,56 @@ pub(crate) fn record_sub_date(
 }
 
 /// W301 for one individual: died before birth, or an implausible lifespan.
-pub(crate) fn flush_person(
+fn flush_person(
     diags: &mut Vec<Diag>,
     xref: &str,
-    b: Option<i64>,
-    d: Option<i64>,
+    birth: (i64, Option<&str>),
+    death: (i64, Option<&str>),
     line: usize,
     max_lifespan: i64,
 ) {
-    if let (Some(bb), Some(dd)) = (b, d) {
-        if dd < 10000 && bb < 10000 && dd < bb {
-            diags.push(Diag::new(
-                "W301",
-                Category::Suspicious,
-                Severity::Warning,
-                line,
-                format!("{}: died ({}) before being born ({})", xref, dd, bb),
-            ));
+    let (bb, b_raw) = birth;
+    let (dd, d_raw) = death;
+    if dd < 10000 && bb < 10000 && dd < bb {
+        diags.push(Diag::new(
+            "W301",
+            Category::Suspicious,
+            Severity::Warning,
+            line,
+            format!("{}: died ({}) before being born ({})", xref, dd, bb),
+        ));
+    } else if dd < 10000 && dd == bb {
+        if let (Some(br), Some(dr)) = (b_raw, d_raw) {
+            if is_strictly_before(dr, br) {
+                diags.push(Diag::new(
+                    "W301",
+                    Category::Suspicious,
+                    Severity::Warning,
+                    line,
+                    format!(
+                        "{}: died ({}) before being born ({})",
+                        xref,
+                        dr.trim(),
+                        br.trim()
+                    ),
+                ));
+            }
         }
-        if dd < 10000 && dd - bb > max_lifespan {
-            diags.push(Diag::new(
-                "W301",
-                Category::Suspicious,
-                Severity::Warning,
-                line,
-                format!(
-                    "{}: {} - {} = {} years, please verify",
-                    xref,
-                    bb,
-                    dd,
-                    dd - bb
-                ),
-            ));
-        }
+    }
+    if dd < 10000 && dd - bb > max_lifespan {
+        diags.push(Diag::new(
+            "W301",
+            Category::Suspicious,
+            Severity::Warning,
+            line,
+            format!(
+                "{}: {} - {} = {} years, please verify",
+                xref,
+                bb,
+                dd,
+                dd - bb
+            ),
+        ));
     }
 }
 
@@ -220,8 +237,8 @@ pub(crate) fn finish_lifespans(
                 flush_person(
                     diags,
                     xref,
-                    Some(bb),
-                    Some(dd),
+                    (bb, st.indi_birth_raw.get(xref).map(String::as_str)),
+                    (dd, st.indi_death_raw.get(xref).map(String::as_str)),
                     graph.records.get(xref).map(|r| r.1).unwrap_or(0),
                     thr.max_lifespan,
                 );

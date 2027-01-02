@@ -15,6 +15,7 @@
 use crate::config::Thresholds;
 use crate::diag::{Category, Diag, Severity};
 use crate::parse::{is_aft, is_inexact, truncate, year_of};
+use crate::rules::dates::is_strictly_before;
 use crate::rules::graph::Graph;
 use crate::rules::individuals::People;
 use crate::rules::names::surname_slot;
@@ -117,6 +118,24 @@ pub(crate) fn finish_fact_chronology(
                     *line,
                     format!("{}: {} ({}) before birth ({})", rec, tag, y, b),
                 ));
+            } else if *b < 10000 && y == *b {
+                if let Some(b_raw) = people.indi_birth_raw.get(rec) {
+                    if is_strictly_before(val, b_raw) {
+                        diags.push(Diag::new(
+                            "W310",
+                            Category::Suspicious,
+                            Severity::Error,
+                            *line,
+                            format!(
+                                "{}: {} ({}) before birth ({})",
+                                rec,
+                                tag,
+                                val.trim(),
+                                b_raw.trim()
+                            ),
+                        ));
+                    }
+                }
             }
         }
         if let Some(Some(d)) = people.indi_death.get(rec) {
@@ -128,6 +147,24 @@ pub(crate) fn finish_fact_chronology(
                     *line,
                     format!("{}: {} ({}) after death ({})", rec, tag, y, d),
                 ));
+            } else if *d < 10000 && y == *d {
+                if let Some(d_raw) = people.indi_death_raw.get(rec) {
+                    if is_strictly_before(d_raw, val) {
+                        diags.push(Diag::new(
+                            "W310",
+                            Category::Suspicious,
+                            Severity::Error,
+                            *line,
+                            format!(
+                                "{}: {} ({}) after death ({})",
+                                rec,
+                                tag,
+                                val.trim(),
+                                d_raw.trim()
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }

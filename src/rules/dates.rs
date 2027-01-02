@@ -2,7 +2,7 @@
 //! parentheses and the calendar escape.
 
 use crate::diag::{Category, Diag, Severity};
-use crate::parse::{truncate, Version};
+use crate::parse::{is_inexact, truncate, Version};
 
 pub(crate) fn check_date_style(diags: &mut Vec<Diag>, line: usize, value: &str, version: Version) {
     let v = value.trim();
@@ -156,6 +156,58 @@ pub(crate) fn date_ordinal(s: &str) -> Option<i64> {
         return None;
     }
     Some(days_from_civil(y, m, d))
+}
+
+/// Inclusive `(earliest, latest)` Gregorian day-ordinal interval for an exact
+/// GEDCOM date (`DD MMM YYYY`, `MMM YYYY` or `YYYY`), or `None` for inexact,
+/// qualified, ranged or non-Gregorian values. Comparing two intervals with
+/// `a.1 < b.0` proves `a` is strictly before `b` without false positives on
+/// partial dates (e.g. `1811` vs `10 MAR 1811` overlaps and stays silent).
+pub(crate) fn date_bounds(s: &str) -> Option<(i64, i64)> {
+    if is_inexact(s) {
+        return None;
+    }
+    let toks: Vec<&str> = s.split_whitespace().collect();
+    match toks.as_slice() {
+        [day, mon, yr] => {
+            let d: i64 = day.parse().ok()?;
+            let m = month_num(mon)?;
+            let y: i64 = yr.parse().ok()?;
+            if !(100..=2100).contains(&y) || !(1..=days_in_month(y, m)).contains(&d) {
+                return None;
+            }
+            let ord = days_from_civil(y, m, d);
+            Some((ord, ord))
+        }
+        [mon, yr] => {
+            let m = month_num(mon)?;
+            let y: i64 = yr.parse().ok()?;
+            if !(100..=2100).contains(&y) {
+                return None;
+            }
+            Some((
+                days_from_civil(y, m, 1),
+                days_from_civil(y, m, days_in_month(y, m)),
+            ))
+        }
+        [yr] => {
+            let y: i64 = yr.parse().ok()?;
+            if !(100..=2100).contains(&y) {
+                return None;
+            }
+            Some((days_from_civil(y, 1, 1), days_from_civil(y, 12, 31)))
+        }
+        _ => None,
+    }
+}
+
+/// True when exact date `a` is strictly earlier than exact date `b`
+/// (even within the same year, using month and day precision when present).
+pub(crate) fn is_strictly_before(a: &str, b: &str) -> bool {
+    match (date_bounds(a), date_bounds(b)) {
+        (Some((_, a_hi)), Some((b_lo, _))) => a_hi < b_lo,
+        _ => false,
+    }
 }
 
 fn month_num(t: &str) -> Option<i64> {

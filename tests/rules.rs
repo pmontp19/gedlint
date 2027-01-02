@@ -2764,6 +2764,99 @@ fn w310_generic_fact_before_birth_and_after_death() {
 }
 
 #[test]
+fn w310_same_year_day_and_month_inversions() {
+    // Baptism before birth in the same year.
+    let g1 = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 18 MAR 1811\n1 BAPM\n2 DATE 10 MAR 1811\n",
+    );
+    let d1 = only(&g1, "W310");
+    assert!(
+        d1.msg
+            .contains("BAPM (10 MAR 1811) before BIRT (18 MAR 1811)"),
+        "{}",
+        d1.msg
+    );
+    // Month-only christening before birth in the same year.
+    let g2 =
+        wrap551("0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE MAR 1811\n1 CHR\n2 DATE FEB 1811\n");
+    assert!(has(&g2, "W310"));
+    // Burial before death in the same year.
+    let g3 = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 DEAT\n2 DATE 21 APR 1812\n1 BURI\n2 DATE 15 APR 1812\n",
+    );
+    let d3 = only(&g3, "W310");
+    assert!(
+        d3.msg
+            .contains("BURI (15 APR 1812) before DEAT (21 APR 1812)"),
+        "{}",
+        d3.msg
+    );
+    // Baptism and christening after death in the same year.
+    let g4 = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 DEAT\n2 DATE 21 APR 1812\n1 BAPM\n2 DATE 25 APR 1812\n1 CHR\n2 DATE MAY 1812\n",
+    );
+    let w310: Vec<_> = lint_str(&g4)
+        .diags
+        .into_iter()
+        .filter(|d| d.code == "W310")
+        .collect();
+    assert_eq!(w310.len(), 2, "{:?}", w310);
+    // Generic dated facts before birth and after death in the same year.
+    let g5 = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 15 JUN 1900\n1 RESI\n2 DATE 10 JAN 1900\n\
+         1 DEAT\n2 DATE 5 MAY 1950\n1 OCCU Baker\n2 DATE 20 NOV 1950\n",
+    );
+    let w310_facts: Vec<_> = lint_str(&g5)
+        .diags
+        .into_iter()
+        .filter(|d| d.code == "W310")
+        .collect();
+    assert_eq!(w310_facts.len(), 2, "{:?}", w310_facts);
+}
+
+#[test]
+fn w301_same_year_death_before_birth() {
+    let g = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 18 MAR 1811\n1 DEAT\n2 DATE 10 MAR 1811\n",
+    );
+    let d = only(&g, "W301");
+    assert!(
+        d.msg
+            .contains("died (10 MAR 1811) before being born (18 MAR 1811)"),
+        "{}",
+        d.msg
+    );
+    let g_month =
+        wrap551("0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE APR 1811\n1 DEAT\n2 DATE FEB 1811\n");
+    assert!(has(&g_month, "W301"));
+}
+
+#[test]
+fn w301_and_w310_same_year_partial_inexact_and_same_day_stay_silent() {
+    // Same day across birth, baptism, death and burial is valid.
+    let same_day = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 18 MAR 1811\n1 BAPM\n2 DATE 18 MAR 1811\n\
+         1 DEAT\n2 DATE 18 MAR 1811\n1 BURI\n2 DATE 18 MAR 1811\n1 RESI\n2 DATE 18 MAR 1811\n",
+    );
+    assert!(!has(&same_day, "W301"), "{:?}", codes(&same_day));
+    assert!(!has(&same_day, "W310"), "{:?}", codes(&same_day));
+    // Year-only overlaps any day in that year; month-only overlaps any day in that month.
+    let partial = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 1811\n1 BAPM\n2 DATE 10 MAR 1811\n\
+         1 DEAT\n2 DATE MAR 1811\n1 BURI\n2 DATE 10 MAR 1811\n",
+    );
+    assert!(!has(&partial, "W301"), "{:?}", codes(&partial));
+    assert!(!has(&partial, "W310"), "{:?}", codes(&partial));
+    // Inexact qualifiers or impossible calendar days stay silent.
+    let inexact = wrap551(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 18 MAR 1811\n1 BAPM\n2 DATE ABT 10 MAR 1811\n\
+         1 DEAT\n2 DATE 31 FEB 1811\n",
+    );
+    assert!(!has(&inexact, "W301"), "{:?}", codes(&inexact));
+    assert!(!has(&inexact, "W310"), "{:?}", codes(&inexact));
+}
+
+#[test]
 fn w708_siblings_same_first_name() {
     let g = wrap551(
         "0 @I1@ INDI\n1 NAME Joan /Puig/\n1 FAMC @F1@\n\
