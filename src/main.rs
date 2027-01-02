@@ -56,7 +56,8 @@ fn help() -> String {
         RULES: E001 level, E002 HEAD/TRLR, E003 duplicate xref, E004 xref,\n  \
         E005 CONT/CONC, E007 CONC in 7.0, E008 duplicate singleton,\n  \
         E009 missing required, E101 UTF-8/split CONC, E201 broken refs,\n  \
-        W202 FAMC/CHIL mismatch, W203 repeated link, W301 death/longevity, W302 duplicates,\n  \
+        W202 FAMC/CHIL mismatch, W203 repeated link, W204 FAMS/spouse mismatch,\n  \
+        W301 death/longevity, W302 duplicates,\n  \
         W303 parent age, W304 child before marriage, W305 SEX, W306 enums,\n  \
         W307 conflicting duplicate events,\n  \
         W313 duplicate sibling, W314 living namesake, W315 stated age,\n  \

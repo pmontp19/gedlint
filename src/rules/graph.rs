@@ -1,5 +1,5 @@
 //! The referential index and the rules built on it: record identity (E003),
-//! pointer targets (E201) and FAMC/CHIL symmetry (W202).
+//! pointer targets (E201), FAMC/CHIL symmetry (W202) and FAMS/spouse symmetry (W204).
 
 use std::collections::HashMap;
 
@@ -14,7 +14,7 @@ pub(crate) struct Graph {
     pub(crate) records: HashMap<String, (String, usize)>,
     // xref -> [(fam xref, line of the 1 FAMC)]
     pub(crate) indi_famc: HashMap<String, Vec<(String, usize)>>,
-    // xref -> [(fam xref, line of the 1 FAMS)], kept only to spot W203 repeats
+    // xref -> [(fam xref, line of the 1 FAMS)]
     pub(crate) indi_fams: HashMap<String, Vec<(String, usize)>>,
     // fam xref -> [(child xref, line of the 1 CHIL)]
     pub(crate) fam_chil: HashMap<String, Vec<(String, usize)>>,
@@ -63,7 +63,7 @@ pub(crate) fn open_record(
 }
 
 /// Records one family-member link, or W203 when this record already holds the
-/// same one. The repeat is dropped, so W202, W313 and E202 see a single edge.
+/// same one. The repeat is dropped, so W202, W204, W313 and E202 see a single edge.
 fn push_link(
     diags: &mut Vec<Diag>,
     links: &mut Vec<(String, usize)>,
@@ -344,7 +344,7 @@ pub(crate) fn finish_cycles(diags: &mut Vec<Diag>, st: &Graph) {
     }
 }
 
-/// End of run: W202 FAMC/CHIL asymmetry.
+/// End of run: W202 FAMC/CHIL asymmetry and W204 FAMS/spouse asymmetry.
 pub(crate) fn finish_symmetry(diags: &mut Vec<Diag>, st: &Graph) {
     // W202: FAMC not listed as CHIL (and vice versa). Each half reports at
     // the line of the link that exists (issue 30): the FAMC for a child the
@@ -387,6 +387,50 @@ pub(crate) fn finish_symmetry(diags: &mut Vec<Diag>, st: &Graph) {
                     Severity::Warning,
                     *chil_line,
                     format!("{}: lists CHIL {} but the INDI declares no FAMC", fam, c),
+                ));
+            }
+        }
+    }
+
+    // W204: FAMS not listed as HUSB or WIFE (and vice versa). Mirrors W202:
+    // reports at the line of the half that exists, and ignores targets that
+    // are missing (already reported as E201) or @VOID@.
+    for (xref, fams) in &st.indi_fams {
+        for (f, fam_line) in fams {
+            let listed = st.fam_husb.get(f).is_some_and(|(h, _)| h == xref)
+                || st.fam_wife.get(f).is_some_and(|(w, _)| w == xref);
+            let fam_exists = st.records.get(f).is_some_and(|r| r.0 == "FAM");
+            if fam_exists && !listed {
+                diags.push(Diag::new(
+                    "W204",
+                    Category::Suspicious,
+                    Severity::Warning,
+                    *fam_line,
+                    format!(
+                        "{}: declares FAMS {} but the FAM does not list them as HUSB or WIFE",
+                        xref, f
+                    ),
+                ));
+            }
+        }
+    }
+    for (tag, slot) in [("HUSB", &st.fam_husb), ("WIFE", &st.fam_wife)] {
+        for (fam, (spouse, spouse_line)) in slot {
+            let declares = st
+                .indi_fams
+                .get(spouse)
+                .is_some_and(|v| v.iter().any(|(f, _)| f == fam));
+            let indi_exists = st.records.get(spouse).is_some_and(|r| r.0 == "INDI");
+            if indi_exists && !declares {
+                diags.push(Diag::new(
+                    "W204",
+                    Category::Suspicious,
+                    Severity::Warning,
+                    *spouse_line,
+                    format!(
+                        "{}: lists {} {} but the INDI declares no FAMS",
+                        fam, tag, spouse
+                    ),
                 ));
             }
         }

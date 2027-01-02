@@ -368,6 +368,27 @@ program normally restores both halves at once.",
         remedy: "Delete the repeated line, keeping one. This is never repaired automatically, because links are semantics. A repeated FAMC is not flagged: GEDCOM 7.0 allows one per PEDI, so a person can be both the birth and the adopted child of one family.",
     },
     RuleMeta {
+        code: "W204",
+        name: "asymmetric-fams-spouse",
+        ruleset: "core",
+        category: Category::Suspicious,
+        default_severity: Severity::Warning,
+        default_enabled: true,
+        fixable: None,
+        example: Some((
+            "0 @I1@ INDI\n1 NAME Joan /Torres/\n0 @F1@ FAM\n1 HUSB @I1@",
+            "0 @I1@ INDI\n1 NAME Joan /Torres/\n1 FAMS @F1@\n0 @F1@ FAM\n1 HUSB @I1@",
+        )),
+        title: "Keep FAMS and HUSB/WIFE pointing back at each other",
+        why: "A spouse link is written twice: the person says \"1 FAMS @F1@\" and the family answers with \
+\"1 HUSB @I1@\" or \"1 WIFE @I1@\". With only one half present, what you see depends on which half your \
+program reads first: the person shows up on the family's page but has no partner or children on their own \
+page, or the reverse. The missing half is usually dropped for good at the next export.",
+        remedy: "Add the line that is missing. Every \"1 FAMS @Fx@\" in a person needs a matching \"1 HUSB\" \
+or \"1 WIFE\" in family @Fx@, and every HUSB or WIFE needs its FAMS. Re-linking the spouse to the family \
+inside your genealogy program normally restores both halves at once.",
+    },
+    RuleMeta {
         code: "W301",
         name: "implausible-lifespan",
         ruleset: "core",
